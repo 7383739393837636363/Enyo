@@ -1,0 +1,105 @@
+const axios = require("axios");
+
+const API_CONFIG_URL = "https://raw.githubusercontent.com/xalmandevv/xalmanx210/refs/heads/main/apis.json";
+
+const apiKey = () => "xalman-hub";
+
+const FALLBACK = () => "https://xalman-apis.vercel.app";
+
+let apiBaseUrl = null;
+let apiConfigRequest = null;
+
+async function getApiBaseUrl() {
+  if (apiBaseUrl) return apiBaseUrl;
+
+  if (!apiConfigRequest) {
+    apiConfigRequest = axios
+      .get(API_CONFIG_URL, { timeout: 15000 })
+      .then(({ data }) => {
+        const key = apiKey();
+        const baseUrl = data?.[key];
+
+        if (typeof baseUrl !== "string" || !baseUrl.trim()) {
+          throw new Error(`Missing API key in apis.json: ${key}`);
+        }
+
+        apiBaseUrl = baseUrl.replace(/\/+$/, "");
+        return apiBaseUrl;
+      })
+      .catch((error) => {
+        const fallback = FALLBACK();
+        if (fallback && fallback.trim()) {
+          apiBaseUrl = fallback.replace(/\/+$/, "");
+          return apiBaseUrl;
+        }
+        throw error;
+      })
+      .finally(() => {
+        apiConfigRequest = null;
+      });
+  }
+
+  return apiConfigRequest;
+}
+
+module.exports = {
+  config: {
+    name: "font",
+    aliases: ["fontstyle"],
+    version: "5.4",
+    author: "Inno Alt",
+    countDown: 5,
+    role: 0,
+    shortDescription: "Generate stylish fonts & see list",
+    category: "tools",
+    guide: "{pn} [text] [style_id] or {pn} list"
+  },
+
+  onStart: async function ({ api, event, args }) {
+    const { threadID, messageID } = event;
+    const API_URL = `${await getApiBaseUrl()}/api/font`;
+
+    if (args[0] && args[0].toLowerCase() === "list") {
+      api.setMessageReaction("📜", messageID, () => {}, true);
+      try {
+        const res = await axios.get(`${API_URL}?text=saan&style=List`);
+        const previews = res.data.previews;
+        
+        let listMsg = "❖ 𝖥𝖮𝖭𝖳 𝖲𝖳𝖸𝖫𝖨𝖲𝖳 𝖯𝖱𝖤𝖵𝖨𝖤𝖶 ❖\n━━━━━━━━━━━━━━━━━━\n";
+        
+        for (const [id, text] of Object.entries(previews)) {
+          listMsg += `${id}. ${text}\n`;
+        }
+
+        listMsg += "━━━━━━━━━━━━━━━━━━\n𝖴𝗌𝖺𝗀𝖾: /font [text] [id]";
+        
+        return api.sendMessage(listMsg, threadID, messageID);
+      } catch (err) {
+        return api.sendMessage("✕ API Error!", threadID, messageID);
+      }
+    }
+
+    const styleID = args.pop(); 
+    const text = args.join(" ");
+
+    if (!text || isNaN(styleID)) {
+      return api.sendMessage("╭─❍\n│ 𝖴𝗌𝖺𝗀𝖾: /font [text] [style_id]\n│ 𝖤𝗑: /font saan 15\n╰───────────⟡", threadID, messageID);
+    }
+
+    try {
+      api.setMessageReaction("✍️", messageID, () => {}, true);
+      const res = await axios.get(`${API_URL}?text=${encodeURIComponent(text)}&style=${styleID}`);
+      
+      if (res.data.status === false) {
+        return api.sendMessage(`✕ Invalid Style!`, threadID, messageID);
+      }
+
+      api.setMessageReaction("✅", messageID, () => {}, true);
+      return api.sendMessage(res.data.result, threadID, messageID);
+
+    } catch (error) {
+      api.setMessageReaction("❌", messageID, () => {}, true);
+      return api.sendMessage("✕ API Error!", threadID, messageID);
+    }
+  }
+};
