@@ -9,11 +9,6 @@ if (!global.temp.welcomeEvent)
 
 const FONT = '"Segoe UI", "Helvetica Neue", Arial, sans-serif';
 
-const THEMES = {
-    welcome: { a: "#00f0ff", b: "#ff2bd6", c: "#7b61ff" },
-    bot: { a: "#a855ff", b: "#00ffa3", c: "#ff3d81" }
-};
-
 function rgba(hex, alpha) {
     const h = hex.replace("#", "");
     const r = parseInt(h.slice(0, 2), 16);
@@ -26,6 +21,27 @@ function ordinal(n) {
     const s = ["th", "st", "nd", "rd"];
     const v = n % 100;
     return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+// removes broken / unsupported glyphs (the "tofu" boxes) from names
+function cleanName(str) {
+    if (!str) return str;
+    const out = String(str)
+        .normalize("NFKD")
+        .replace(/[\p{Cn}\p{Co}\p{Cs}\p{Mn}]/gu, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    return out || String(str);
+}
+
+function seeded(seed) {
+    let a = seed >>> 0;
+    return function () {
+        a |= 0; a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
 }
 
 function setFont(ctx, size, weight = "bold") {
@@ -113,51 +129,359 @@ async function fetchImage(url) {
     }
 }
 
+/* ---------------- RANDOM THEMES ---------------- */
+
+const PALETTES = [
+    { name: "violet-night", a: "#a855ff", b: "#00ffa3", c: "#ff3d81", sky: ["#0b0522", "#2b1066", "#7a2fa8"], moon: "#ffa0e0" },
+    { name: "cyber-pink", a: "#00f0ff", b: "#ff2bd6", c: "#7b61ff", sky: ["#050a24", "#1b1466", "#6a2aa8"], moon: "#ff9be8" },
+    { name: "sunset-fire", a: "#ffb020", b: "#ff3d6e", c: "#b46bff", sky: ["#1a0630", "#6b1b5e", "#ff6a3d"], moon: "#ffd27a" },
+    { name: "deep-ocean", a: "#3da9ff", b: "#00ffd5", c: "#8a7bff", sky: ["#030b25", "#0b2a6b", "#1f6fb5"], moon: "#cfe9ff" },
+    { name: "toxic-green", a: "#39ff88", b: "#e7ff3d", c: "#00d4ff", sky: ["#021a14", "#07402e", "#127a55"], moon: "#d6ffb0" },
+    { name: "crimson", a: "#ff3355", b: "#ffa24d", c: "#ff4fd8", sky: ["#14030a", "#4a0a24", "#9c1f4a"], moon: "#ffb3a0" },
+    { name: "gold-teal", a: "#ffd24d", b: "#2bffe0", c: "#ff6bd6", sky: ["#07121f", "#14304f", "#3a6b86"], moon: "#fff2b0" },
+    { name: "candy-pink", a: "#ff7bd9", b: "#7bf0ff", c: "#ffe66b", sky: ["#1a0838", "#5a1c82", "#c04fb0"], moon: "#ffd0f2" }
+];
+let lastPalette = -1;
+
+// every call gives a different palette + different city / moon / palm layout.
+// optional: d.seed, d.themeIndex, d.scene ("moon" | "sun") to force a look.
+function buildTheme(d = {}) {
+    const seed = d.seed != null ? d.seed : Math.floor(Math.random() * 1e9);
+    const rnd = seeded(seed);
+    let idx;
+    if (d.themeIndex != null) idx = d.themeIndex % PALETTES.length;
+    else do { idx = Math.floor(Math.random() * PALETTES.length); } while (idx === lastPalette);
+    lastPalette = idx;
+    const left = rnd() > 0.5;
+    return Object.assign({}, PALETTES[idx], {
+        seed,
+        scene: d.scene || (rnd() > 0.72 ? "sun" : "moon"),
+        moonX: left ? 0.17 + rnd() * 0.08 : 0.73 + rnd() * 0.08,
+        moonY: 0.22 + rnd() * 0.07
+    });
+}
+
+/* ---------------- NEON CITY BACKGROUND ---------------- */
+
+function neonStrip(ctx, x, y, w, h, color, blur, list) {
+    ctx.save();
+    ctx.shadowColor = color;
+    ctx.shadowBlur = blur;
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+    if (list) list.push({ x, w, color });
+}
+
+function drawWindows(ctx, x, top, bw, baseY, neon, rnd, density, alpha) {
+    for (let wy = top + 14; wy < baseY - 10; wy += 17) {
+        for (let wx = x + 9; wx < x + bw - 11; wx += 13) {
+            if (rnd() > density) {
+                ctx.fillStyle = rgba(neon[Math.floor(rnd() * 3)], alpha * (0.6 + rnd() * 0.4));
+                ctx.fillRect(wx, wy, 5, 9);
+            }
+        }
+    }
+}
+
+function drawSkyline(ctx, w, baseY, t, rnd) {
+    const neon = [t.a, t.b, t.c];
+    const strips = [];
+
+    // far layer - hazy
+    let x = -30;
+    while (x < w + 30) {
+        const bw = 45 + rnd() * 75;
+        const bh = 200 + rnd() * 270;
+        const top = baseY - bh;
+        const g = ctx.createLinearGradient(0, top, 0, baseY);
+        g.addColorStop(0, rgba(t.sky[1], 0.85));
+        g.addColorStop(1, rgba(t.c, 0.4));
+        ctx.fillStyle = g;
+        ctx.fillRect(x, top, bw, bh);
+        if (rnd() > 0.6) ctx.fillRect(x + bw * 0.25, top - 30, bw * 0.5, 30);
+        drawWindows(ctx, x, top, bw, baseY, neon, rnd, 0.74, 0.35);
+        if (rnd() > 0.7) neonStrip(ctx, x + bw - 3, top + 8, 3, bh * 0.6, neon[Math.floor(rnd() * 3)], 10, strips);
+        x += bw + rnd() * 5;
+    }
+
+    // mid layer - tall dark towers, neon outlines
+    x = -20;
+    while (x < w + 20) {
+        const bw = 55 + rnd() * 85;
+        const bh = 150 + rnd() * 210;
+        const top = baseY - bh;
+        const g = ctx.createLinearGradient(0, top, 0, baseY);
+        g.addColorStop(0, "#1a0d40");
+        g.addColorStop(1, "#0a0519");
+        ctx.fillStyle = g;
+        ctx.fillRect(x, top, bw, bh);
+        if (rnd() > 0.55) {
+            ctx.fillRect(x + bw * 0.18, top - 34, bw * 0.64, 34);
+            ctx.fillRect(x + bw * 0.4, top - 70, bw * 0.2, 36);
+        }
+        const col = neon[Math.floor(rnd() * 3)];
+        if (rnd() > 0.35) neonStrip(ctx, rnd() > 0.5 ? x : x + bw - 4, top + 4, 4, bh - 4, col, 16, strips);
+        if (rnd() > 0.5) neonStrip(ctx, x, top, bw, 4, neon[Math.floor(rnd() * 3)], 14, null);
+        if (rnd() > 0.78) {
+            const sc = neon[Math.floor(rnd() * 3)];
+            neonStrip(ctx, x + bw * 0.3, top + bh * 0.25, bw * 0.4, bh * 0.35, sc, 22, strips);
+        }
+        drawWindows(ctx, x, top, bw, baseY, neon, rnd, 0.6, 0.85);
+        x += bw + 3 + rnd() * 8;
+    }
+
+    // near layer - low buildings
+    x = -10;
+    while (x < w + 10) {
+        const bw = 70 + rnd() * 110;
+        const bh = 70 + rnd() * 140;
+        const top = baseY - bh;
+        ctx.fillStyle = "#0b0520";
+        ctx.fillRect(x, top, bw, bh);
+        neonStrip(ctx, x, top, bw, 3, neon[Math.floor(rnd() * 3)], 12, null);
+        drawWindows(ctx, x, top, bw, baseY, neon, rnd, 0.7, 0.8);
+        x += bw + 6 + rnd() * 14;
+    }
+    return strips;
+}
+
+function drawPalm(ctx, x, baseY, height, lean, s, rnd, col, rim) {
+    ctx.save();
+    ctx.fillStyle = col;
+    ctx.strokeStyle = col;
+    ctx.lineCap = "round";
+    const tx = x + lean;
+    const ty = baseY - height;
+    const cx0 = x + lean * 0.15;
+    const cy0 = baseY - height * 0.55;
+
+    ctx.lineWidth = 20 * s;
+    ctx.beginPath();
+    ctx.moveTo(x, baseY);
+    ctx.quadraticCurveTo(cx0, cy0, tx, ty);
+    ctx.stroke();
+    if (rim) {
+        ctx.strokeStyle = rim;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x + 9 * s, baseY);
+        ctx.quadraticCurveTo(cx0 + 9 * s, cy0, tx + 8 * s, ty);
+        ctx.stroke();
+        ctx.strokeStyle = col;
+    }
+
+    for (let i = 0; i < 13; i++) {
+        const deg = -200 + i * (230 / 12) + (rnd() - 0.5) * 10;
+        const a = (deg * Math.PI) / 180;
+        const len = (130 + rnd() * 90) * s;
+        const ex = tx + Math.cos(a) * len;
+        const ey = ty + Math.sin(a) * len + len * 0.42;
+        const cx = tx + Math.cos(a) * len * 0.55;
+        const cy = ty + Math.sin(a) * len * 0.55 - len * 0.22;
+
+        ctx.lineWidth = 3 * s;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.quadraticCurveTo(cx, cy, ex, ey);
+        ctx.stroke();
+
+        // feathery leaflets along the frond
+        ctx.lineWidth = 2.4 * s;
+        for (let k = 0.12; k < 0.98; k += 0.075) {
+            const px = (1 - k) * (1 - k) * tx + 2 * (1 - k) * k * cx + k * k * ex;
+            const py = (1 - k) * (1 - k) * ty + 2 * (1 - k) * k * cy + k * k * ey;
+            const ll = (26 - k * 14) * s;
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(px + Math.cos(a) * ll * 0.35 - ll * 0.3, py + ll);
+            ctx.moveTo(px, py);
+            ctx.lineTo(px + Math.cos(a) * ll * 0.35 + ll * 0.3, py + ll);
+            ctx.stroke();
+        }
+    }
+    ctx.beginPath();
+    ctx.arc(tx, ty, 11 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+}
+
+function drawShore(ctx, x, y, rx, ry, rnd) {
+    ctx.fillStyle = "#07031a";
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < 9; i++) {
+        ctx.beginPath();
+        ctx.arc(x + (rnd() - 0.5) * rx * 1.6, y - ry * 0.5 - rnd() * 14, 12 + rnd() * 18, 0, Math.PI * 2);
+        ctx.fill();
+    }
+}
+
 function drawBackground(ctx, w, h, t) {
-    const g = ctx.createLinearGradient(0, 0, w, h);
-    g.addColorStop(0, "#06060f");
-    g.addColorStop(0.5, "#0c0a1f");
-    g.addColorStop(1, "#04040a");
-    ctx.fillStyle = g;
+    const rnd = seeded(t.seed);
+    const baseY = Math.round(h * 0.66);
+
+    // sky
+    const sg = ctx.createLinearGradient(0, 0, 0, baseY);
+    sg.addColorStop(0, t.sky[0]);
+    sg.addColorStop(0.55, t.sky[1]);
+    sg.addColorStop(1, t.sky[2]);
+    ctx.fillStyle = sg;
     ctx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 90; i++) {
+        ctx.fillStyle = `rgba(255,255,255,${rnd() * 0.5 + 0.1})`;
+        ctx.beginPath();
+        ctx.arc(rnd() * w, rnd() * baseY * 0.7, rnd() * 1.4 + 0.3, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // moon or retro sun
+    const mx = w * t.moonX, my = h * t.moonY;
+    if (t.scene === "sun") {
+        const sr = 120;
+        const halo = ctx.createRadialGradient(mx, my, sr * 0.6, mx, my, sr * 3);
+        halo.addColorStop(0, rgba(t.b, 0.4));
+        halo.addColorStop(1, rgba(t.b, 0));
+        ctx.fillStyle = halo;
+        ctx.fillRect(mx - sr * 3, my - sr * 3, sr * 6, sr * 6);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(mx, my, sr, 0, Math.PI * 2);
+        ctx.clip();
+        const sgd = ctx.createLinearGradient(0, my - sr, 0, my + sr);
+        sgd.addColorStop(0, t.moon);
+        sgd.addColorStop(1, t.b);
+        ctx.fillStyle = sgd;
+        ctx.fillRect(mx - sr, my - sr, sr * 2, sr * 2);
+        ctx.fillStyle = t.sky[2];
+        for (let i = 0; i < 7; i++) ctx.fillRect(mx - sr, my + 6 + i * 19, sr * 2, 3 + i * 2.2);
+        ctx.restore();
+    } else {
+        const mr = 62;
+        const halo = ctx.createRadialGradient(mx, my, mr * 0.5, mx, my, mr * 3.2);
+        halo.addColorStop(0, rgba(t.moon, 0.45));
+        halo.addColorStop(1, rgba(t.moon, 0));
+        ctx.fillStyle = halo;
+        ctx.fillRect(mx - mr * 4, my - mr * 4, mr * 8, mr * 8);
+        const mg = ctx.createRadialGradient(mx - 15, my - 15, 5, mx, my, mr);
+        mg.addColorStop(0, "#ffffff");
+        mg.addColorStop(1, t.moon);
+        ctx.fillStyle = mg;
+        ctx.beginPath();
+        ctx.arc(mx, my, mr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = rgba(t.sky[1], 0.25);
+        for (const [dx, dy, r] of [[-18, -10, 12], [14, 16, 9], [20, -22, 6]]) {
+            ctx.beginPath();
+            ctx.arc(mx + dx, my + dy, r, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    // skyline (offscreen so it can be mirrored in the water)
+    const sky = createCanvas(w, baseY);
+    const strips = drawSkyline(sky.getContext("2d"), w, baseY, t, rnd);
+    ctx.drawImage(sky, 0, 0);
+
+    // horizon haze
+    const hz = ctx.createLinearGradient(0, baseY - 120, 0, baseY + 6);
+    hz.addColorStop(0, rgba(t.c, 0));
+    hz.addColorStop(1, rgba(t.c, 0.3));
+    ctx.fillStyle = hz;
+    ctx.fillRect(0, baseY - 120, w, 126);
+
+    // water
+    const wg = ctx.createLinearGradient(0, baseY, 0, h);
+    wg.addColorStop(0, rgba(t.sky[1], 1));
+    wg.addColorStop(1, "#05020f");
+    ctx.fillStyle = wg;
+    ctx.fillRect(0, baseY, w, h - baseY);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, baseY, w, h - baseY);
+    ctx.clip();
+    for (const dx of [-5, 0, 5]) {
+        ctx.save();
+        ctx.globalAlpha = 0.2;
+        ctx.translate(dx, baseY * 2);
+        ctx.scale(1, -1);
+        ctx.drawImage(sky, 0, 0);
+        ctx.restore();
+    }
+    ctx.globalCompositeOperation = "lighter";
+    for (const s of strips) {
+        const len = 110 + rnd() * 170;
+        const g = ctx.createLinearGradient(0, baseY, 0, baseY + len);
+        g.addColorStop(0, rgba(s.color, 0.5));
+        g.addColorStop(1, rgba(s.color, 0));
+        ctx.fillStyle = g;
+        ctx.fillRect(s.x - 1, baseY, s.w + 3, len);
+    }
+    const mrg = ctx.createLinearGradient(0, baseY, 0, h);
+    mrg.addColorStop(0, rgba(t.moon, 0.4));
+    mrg.addColorStop(1, rgba(t.moon, 0));
+    ctx.fillStyle = mrg;
+    ctx.fillRect(mx - 28, baseY, 56, h - baseY);
+    ctx.restore();
+
+    // ripples
+    for (let y = baseY + 5; y < h; y += 6) {
+        ctx.fillStyle = "rgba(5,2,16,0.5)";
+        ctx.fillRect(rnd() * w, y, 80 + rnd() * 280, 2);
+        ctx.fillStyle = rgba(rnd() > 0.5 ? t.a : t.b, 0.13);
+        ctx.fillRect(rnd() * w, y + 3, 60 + rnd() * 200, 1.5);
+    }
+
+    // shores
+    drawShore(ctx, 90 + rnd() * 40, baseY + 28, 240, 42, rnd);
+    drawShore(ctx, w - 90 - rnd() * 40, baseY + 28, 240, 42, rnd);
+
+    // readability overlay + vignette
+    ctx.fillStyle = "rgba(6,3,20,0.2)";
+    ctx.fillRect(0, 0, w, h);
+    const vg = ctx.createRadialGradient(w / 2, h / 2, h * 0.25, w / 2, h / 2, w * 0.7);
+    vg.addColorStop(0, "rgba(4,2,14,0)");
+    vg.addColorStop(1, "rgba(4,2,14,0.55)");
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, w, h);
+
+    // palms (drawn after overlay so they stay crisp silhouettes)
+    const pb = baseY + 38;
+    drawPalm(ctx, 60 + rnd() * 110, pb, 440 + rnd() * 110, 20 + rnd() * 60, 1.15, rnd, "#07021a", rgba(t.a, 0.4));
+    drawPalm(ctx, 14, pb + 24, 300 + rnd() * 60, -5 + rnd() * 20, 0.8, rnd, "#09031c", null);
+    drawPalm(ctx, w - 60 - rnd() * 110, pb, 440 + rnd() * 110, -(20 + rnd() * 60), 1.15, rnd, "#07021a", rgba(t.b, 0.4));
+    drawPalm(ctx, w - 14, pb + 24, 300 + rnd() * 60, -(5 + rnd() * 20), 0.8, rnd, "#09031c", null);
+
+    // fog + corner glows
+    const fg = ctx.createLinearGradient(0, baseY - 50, 0, baseY + 60);
+    fg.addColorStop(0, rgba(t.a, 0));
+    fg.addColorStop(0.5, rgba(t.a, 0.1));
+    fg.addColorStop(1, rgba(t.a, 0));
+    ctx.fillStyle = fg;
+    ctx.fillRect(0, baseY - 50, w, 110);
 
     const glow = (x, y, r, color) => {
         const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
-        rg.addColorStop(0, rgba(color, 0.32));
+        rg.addColorStop(0, rgba(color, 0.2));
         rg.addColorStop(1, rgba(color, 0));
         ctx.fillStyle = rg;
         ctx.fillRect(0, 0, w, h);
     };
-    glow(0, 0, 750, t.a);
-    glow(w, h, 850, t.b);
-    glow(w, 0, 550, t.b);
-    glow(0, h, 550, t.a);
+    glow(0, 0, 650, t.a);
+    glow(w, h, 700, t.b);
 
-    ctx.strokeStyle = rgba(t.a, 0.05);
-    ctx.lineWidth = 1;
-    for (let x = 0; x < w; x += 50) {
+    for (let i = 0; i < 90; i++) {
+        ctx.fillStyle = rgba(rnd() > 0.5 ? t.a : t.b, rnd() * 0.5 + 0.1);
         ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, h);
-        ctx.stroke();
-    }
-    for (let y = 0; y < h; y += 50) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(w, y);
-        ctx.stroke();
-    }
-
-    for (let i = 0; i < 110; i++) {
-        const x = Math.random() * w;
-        const y = Math.random() * h;
-        const r = Math.random() * 2 + 0.5;
-        ctx.fillStyle = rgba(Math.random() > 0.5 ? t.a : t.b, Math.random() * 0.5 + 0.1);
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.arc(rnd() * w, rnd() * h, rnd() * 2 + 0.5, 0, Math.PI * 2);
         ctx.fill();
     }
 }
+
+/* ---------------- CARD PARTS ---------------- */
 
 function drawFrame(ctx, w, h, t) {
     roundRectPath(ctx, 30, 30, w - 60, h - 60, 24);
@@ -179,7 +503,7 @@ function drawFrame(ctx, w, h, t) {
         glowStroke(ctx, t.b, 5, 25);
     }
 }
-
+//create by xalman 
 function drawDivider(ctx, x1, x2, y, t) {
     const g = ctx.createLinearGradient(x1, 0, x2, 0);
     g.addColorStop(0, rgba(t.a, 0));
@@ -315,9 +639,13 @@ function drawBanner(ctx, cx, cy, text, color, maxW) {
 async function createWelcomeCard(d) {
     const W = 1600;
     const H = 900;
-    const t = THEMES.welcome;
+    const t = buildTheme(d);
     const canvas = createCanvas(W, H);
     const ctx = canvas.getContext("2d");
+
+    d.groupName = cleanName(d.groupName);
+    d.userName = cleanName(d.userName);
+    d.adderName = cleanName(d.adderName);
 
     drawBackground(ctx, W, H, t);
     drawFrame(ctx, W, H, t);
@@ -363,9 +691,13 @@ async function createWelcomeCard(d) {
 async function createBotCard(d) {
     const W = 1600;
     const H = 900;
-    const t = THEMES.bot;
+    const t = buildTheme(d);
     const canvas = createCanvas(W, H);
     const ctx = canvas.getContext("2d");
+
+    d.botName = cleanName(d.botName);
+    d.groupName = cleanName(d.groupName);
+    d.adderName = cleanName(d.adderName);
 
     drawBackground(ctx, W, H, t);
     drawFrame(ctx, W, H, t);
@@ -463,7 +795,7 @@ async function sendCard(message, buffer, body, mentions) {
 module.exports = {
     config: {
         name: "welcome",
-        version: "6.0",
+        version: "8.0",
         author: "Inno Alt",
         category: "events"
     },
