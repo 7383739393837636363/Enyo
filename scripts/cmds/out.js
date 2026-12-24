@@ -1,0 +1,37 @@
+module.exports = {
+  config: {
+    name: "out",
+    aliases: ["out"],
+    version: "3.6",
+    author: "Inno Alt",
+    countDown: 5,
+    role: 1,
+    shortDescription: "Bot will leave group",
+    longDescription: "",
+    category: "BOX CHAT",
+    guide: {
+      vi: "{pn} [tid,blank]",
+      en: "{pn} [tid,blank]"
+    }
+  },
+
+  onStart: async function ({ api, event, args }) {
+    let id;
+
+    if (!args.join(" ")) {
+      id = event.threadID;
+    } else {
+      id = parseInt(args.join(" "));
+    }
+
+    const leaveMessage = `𝐥𝐞𝐟𝐭 𝐟𝐫𝐨𝐦 𝐭𝐡𝐞 𝐠𝐫𝐨𝐮𝐩..!🦆💨`;
+
+    return api.sendMessage(
+      leaveMessage,
+      id,
+      () => api.removeUserFromGroup(api.getCurrentUserID(), id)
+    );
+  }
+};
+
+
